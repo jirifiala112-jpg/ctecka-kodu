@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; media-src blob: mediastream:; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Čtečka kódů</title><link rel="icon" href="icon-180.png"><link rel="apple-touch-icon" href="icon-180.png">
+<style>
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:#0b1f29;color:#fff;font:18px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;height:100dvh}
+#okno{position:relative;flex:1;min-height:0;background:#000}video{width:100%;height:100%;object-fit:contain;display:block}#ram{position:absolute;inset:20%;border:3px solid #fff;border-radius:16px;pointer-events:none}#ram.ok{border-color:#5fe08a}#ram.zle{border-color:#ff9d9d}
+footer{display:flex;gap:16px;align-items:center;padding:14px 18px max(14px,env(safe-area-inset-bottom))}#zpr{flex:1;min-width:0;overflow-wrap:anywhere}#zpr b{display:block;font-size:20px}#zpr.ok b{color:#7fe8a0}#zpr.zle b{color:#ffb0b0}
+button{font:inherit;font-weight:600;min-height:52px;padding:10px 22px;border-radius:14px;border:0;background:#fff;color:#0b1f29}[hidden]{display:none!important}
+</style></head><body>
+<div id="okno"><video id="v" playsinline muted autoplay></video><div id="ram"></div></div>
+<footer><div id="zpr" role="status"><b>Spouštím fotoaparát…</b><span></span></div><button id="znovu" hidden>Zkusit znovu</button><button id="kop" hidden>Zkopírovat kód</button><button id="konec">Hotovo</button></footer>
+<script src="zxing.js"></script>
+<script>
+const $=i=>document.getElementById(i), P=new URLSearchParams(location.hash.slice(1)), KLIC=P.get('t')||'', KAM=P.get('o')||'', JEDEN=P.get('r')!=='vice';
+// kód se předá jen aplikaci z Googlu, která stránku otevřela
+const kdo=window.opener, MUZE=!!kdo&&/^[a-z0-9]{16,64}$/.test(KLIC)&&/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(KAM);
+const posli=o=>{ if(MUZE) try{ kdo.postMessage(Object.assign({typ:'metrologie-ctecka',t:KLIC},o),KAM); }catch(e){} };
+function zprava(b,s,jak){ $('zpr').className=jak||''; $('zpr').querySelector('b').textContent=b; $('zpr').querySelector('span').textContent=s||''; $('ram').className=jak||''; }
+let znovu=false, proud=null, beh=0, posl='', poslT=0, cislo=0, casT=0, ac=null;
+function zvuk(ok){ try{ ac=ac||new (window.AudioContext||window.webkitAudioContext)(); const o=ac.createOscillator(), g=ac.createGain(); o.frequency.value=ok?1200:300; g.gain.value=.08; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime+(ok?.08:.3)); }catch(e){} }
+const mod=ZXingWASM.prepareZXingModule({overrides:{locateFile:(p,d)=>p.endsWith('.wasm')?'zxing_reader.wasm':d+p},fireImmediately:true}); mod.catch(()=>{});
+function stop(){ beh++; if(proud) proud.getTracks().forEach(t=>t.stop()); proud=null; $('v').srcObject=null; }
+const NAVOD='Namiřte kód do rámečku.';
+async function start(){ stop(); const id=beh; $('znovu').hidden=true; zprava('Spouštím fotoaparát…'); let p;
+  try{ if(!navigator.mediaDevices) throw new Error('nedostupný'); p=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}}); }
+  catch(e){ if(id!==beh) return; $('znovu').hidden=false; return e.name==='NotAllowedError'?zprava('Fotoaparát není povolený','Povolte ho této stránce v nastavení prohlížeče a zkuste to znovu.','zle'):zprava('Fotoaparát nejde spustit',e.name==='Error'?e.message:e.name,'zle'); }
+  if(id!==beh){ p.getTracks().forEach(t=>t.stop()); return; } proud=p; $('v').srcObject=p; $('v').play().catch(()=>{});
+  try{ await mod; }catch(e){ if(id===beh){ stop(); $('znovu').hidden=false; $('znovu').onclick=()=>{ znovu=true; location.reload(); }; zprava('Čtení kódů se nenačetlo','Zkontrolujte připojení.','zle'); } return; }
+  if(id!==beh) return; zprava(NAVOD,MUZE?'':'Stránka není propojená s Metrologií, kód půjde jen zkopírovat.');
+  const c=document.createElement('canvas'), x=c.getContext('2d',{willReadFrequently:true}), v=$('v');
+  while(id===beh){ const w=v.videoWidth, h=v.videoHeight; let k='';
+    if(w){ c.width=Math.round(w*.6); c.height=Math.round(h*.6); x.drawImage(v,(w-c.width)/2,(h-c.height)/2,c.width,c.height,0,0,c.width,c.height);
+      try{ const r=(await ZXingWASM.readBarcodes(x.getImageData(0,0,c.width,c.height),{formats:['QRCode','DataMatrix','PDF417','Aztec','Code128'],tryHarder:true,maxNumberOfSymbols:1})).find(q=>q.isValid&&q.text); k=r?r.text.trim():''; }catch(e){} }
+    if(id!==beh) return; const t=Date.now();
+    if(k){ const novy=k!==posl||t-poslT>2000; posl=k; poslT=t; if(novy) nacteno(k); }   // stejný kód znovu, až když na 2 s zmizí z obrazu
+    await new Promise(r=>setTimeout(r,100)); } }
+function nacteno(k){
+  if(!MUZE){ zvuk(true); $('kop').hidden=false; $('kop').onclick=()=>navigator.clipboard.writeText(k).then(()=>zprava('Zkopírováno',k,'ok'),()=>zprava(k,'Kopírování se nepovedlo, opište kód ručně.','zle')); return zprava(k,'Metrologie není propojená. Kód zkopírujte a vložte ho do okna Čtečka.','ok'); }
+  posli({stav:'kod',n:++cislo,kod:k}); zprava(k,'Odesílám do Metrologie…','ok'); clearTimeout(casT); casT=setTimeout(()=>zprava(k,'Metrologie zatím neodpověděla. Výsledek uvidíte v jejím okně.'),2500);
+  if(JEDEN) stop(); }
+window.addEventListener('message',e=>{ const d=e.data; if(!MUZE||e.source!==kdo||e.origin!==KAM||!d||d.typ!=='metrologie-vysledek'||d.t!==KLIC) return;
+  if(d.konec) return konec(); if(d.n!==cislo) return; clearTimeout(casT); zvuk(!!d.ok); zprava(String(d.nazev||posl),String(d.text||''),d.ok?'ok':'zle');
+  if(JEDEN){ if(d.ok) konec(); else setTimeout(()=>{ if(!proud&&!document.hidden) start2(); },1800); } });
+const start2=()=>{ posl=''; start(); };
+function konec(){ stop(); posli({stav:'konec'}); window.close(); setTimeout(()=>zprava('Hotovo','Tuto kartu můžete zavřít a vrátit se do Metrologie.','ok'),300); }
+$('konec').onclick=konec; $('znovu').onclick=start; window.addEventListener('pagehide',()=>{ if(!znovu) posli({stav:'konec'}); });
+document.addEventListener('visibilitychange',()=>{ if(document.hidden){ if(proud) stop(); } else if(!proud&&$('zpr').querySelector('b').textContent!=='Hotovo') start2(); });
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});   // příště se otevře rychleji
+start();
+</script></body></html>
